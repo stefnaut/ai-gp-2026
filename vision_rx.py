@@ -83,6 +83,8 @@ class VisionRX:
                 del frames[frame_id]
 
     def process_frame(self, frame_id, img):
+        cv2.imshow("FPV Camera Frame", img)
+        cv2.waitKey(1)  # Needed to update the OpenCV window
         #
         #
         # Success!

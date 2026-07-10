@@ -10,10 +10,10 @@ MAVLINK_CMD_SIM_RESET = 31000
 # MOTOR CONTROLS
 # --------------------------------------------------------------------------------------
 
-MOTOR_FRONT_LEFT = 0
-MOTOR_FRONT_RIGHT = 1
-MOTOR_BACK_LEFT = 0
-MOTOR_BACK_RIGHT = 0
+MOTOR_FRONT_LEFT = 0.27
+MOTOR_FRONT_RIGHT = 0.27
+MOTOR_BACK_LEFT = 0.27
+MOTOR_BACK_RIGHT = 0.27
 
 def update_motor_control(mavlink_conn, system_boot_ms):
     motor_rpms = [MOTOR_FRONT_LEFT, MOTOR_FRONT_RIGHT, MOTOR_BACK_LEFT, MOTOR_BACK_RIGHT, 0, 0, 0, 0]
@@ -25,10 +25,12 @@ def update_motor_control(mavlink_conn, system_boot_ms):
         motor_rpms
     )
 
+
+
 # --------------------------------------------------------------------------------------
 # ATTITUDE CONTROLS
 # --------------------------------------------------------------------------------------
-PITCH_RATE = -0.3   # rad/s (negative = pitch forward)
+PITCH_RATE = 0.0   # rad/s (negative = pitch forward)
 ROLL_RATE  = 0.0
 YAW_RATE   = 0.0
 THRUST     = 0.6    # 0.0 - 1.0
@@ -126,19 +128,24 @@ def update_position_flight_control(mavlink_conn, system_boot_ms):
 
 CONTROL_HZ = 250
 
+
 class Controller:
     def __init__(self, sim_conn, data, system_boot_ms):
         self.sim_conn = sim_conn
         self.data = data
         self.system_boot_ms = system_boot_ms
 
+    
+
     def update(self):
         # send automated targets to sim flight controller
-        #update_attitude_flight_control(self.sim_conn, self.system_boot_ms)
+        # update_attitude_flight_control(self.sim_conn, self.system_boot_ms)
         # alternatively one of
         # update_position_flight_control(self.sim_conn, self.system_boot_ms)
         update_motor_control(self.sim_conn, self.system_boot_ms)
-
+        
+        accel = self.sim_conn.recv_match(type='HIGHRES_IMU', blocking=True)
+            
         time.sleep(1.0 / CONTROL_HZ)
 
     # -------------------------------

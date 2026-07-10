@@ -27,6 +27,7 @@ print("Arming drone...", flush=True)
 controller.arm()
 print("Starting control loop...", flush=True)
 is_running = True
+time.sleep(5.0)
 while is_running:
     controller.update()
 
