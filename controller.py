@@ -1,6 +1,7 @@
 import time
 
 from pymavlink import mavutil
+from p_controller import ProportionalAltitudeController
 
 # --------------------------------------------------------------------------------------
 # RESET COMMAND
@@ -10,10 +11,10 @@ MAVLINK_CMD_SIM_RESET = 31000
 # MOTOR CONTROLS
 # --------------------------------------------------------------------------------------
 
-MOTOR_FRONT_LEFT = 0.27
-MOTOR_FRONT_RIGHT = 0.27
-MOTOR_BACK_LEFT = 0.27
-MOTOR_BACK_RIGHT = 0.27
+MOTOR_FRONT_LEFT = 1
+MOTOR_FRONT_RIGHT = 1
+MOTOR_BACK_LEFT = 1
+MOTOR_BACK_RIGHT = 1
 
 def update_motor_control(mavlink_conn, system_boot_ms):
     motor_rpms = [MOTOR_FRONT_LEFT, MOTOR_FRONT_RIGHT, MOTOR_BACK_LEFT, MOTOR_BACK_RIGHT, 0, 0, 0, 0]
@@ -25,12 +26,10 @@ def update_motor_control(mavlink_conn, system_boot_ms):
         motor_rpms
     )
 
-
-
 # --------------------------------------------------------------------------------------
 # ATTITUDE CONTROLS
 # --------------------------------------------------------------------------------------
-PITCH_RATE = 0.0   # rad/s (negative = pitch forward)
+PITCH_RATE = -0.3   # rad/s (negative = pitch forward)
 ROLL_RATE  = 0.0
 YAW_RATE   = 0.0
 THRUST     = 0.6    # 0.0 - 1.0
@@ -128,42 +127,76 @@ def update_position_flight_control(mavlink_conn, system_boot_ms):
 
 CONTROL_HZ = 250
 
-
 class Controller:
     def __init__(self, sim_conn, data, system_boot_ms):
         self.sim_conn = sim_conn
         self.data = data
         self.system_boot_ms = system_boot_ms
-
-    
-
-    def update(self):
-        # send automated targets to sim flight controller
-        # update_attitude_flight_control(self.sim_conn, self.system_boot_ms)
-        # alternatively one of
-        # update_position_flight_control(self.sim_conn, self.system_boot_ms)
-        update_motor_control(self.sim_conn, self.system_boot_ms)
+        self.is_armed = False
         
-        accel = self.sim_conn.recv_match(type='HIGHRES_IMU', blocking=True)
-            
-        time.sleep(1.0 / CONTROL_HZ)
+        # Initialize P-controller
+        self.p_controller = ProportionalAltitudeController(data, kp=0.15, hover_thrust=0.5)
 
-    # -------------------------------
-    # Arm the drone
-    # -------------------------------
     def arm(self):
+        now_ms = int(time.time() * 1000)
+
+        # 1. Send a TINY idle thrust (5%) to engage motor physics without lifting off
+        IDLE_THRUST = 0.05 
+        
+        self.sim_conn.mav.set_attitude_target_send(
+            now_ms - self.system_boot_ms,
+            self.sim_conn.target_system,
+            self.sim_conn.target_component,
+            RATES_ATTITUDE_MASK,
+            [1, 0, 0, 0],
+            0.0, 0.0, 0.0,
+            IDLE_THRUST
+        )
+        time.sleep(0.05) # Brief delay to let the sim register power
+
+        # 2. Dispatch the ARM command
         self.sim_conn.mav.command_long_send(
             self.sim_conn.target_system,
             self.sim_conn.target_component,
             mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
             0,
-            1,  # arm
+            1,  # 1 = arm
             0, 0, 0, 0, 0, 0
         )
+        
+        # Brief pause to let arming complete cleanly
+        time.sleep(0.1)
+        self.is_armed = True
 
-    # -------------------------------
-    # Reset sim
-    # -------------------------------
+    def update(self):
+        if not self.is_armed:
+            return
+
+        # Fetch current Z position from shared_data
+        current_z = self.data.get("altitude", 0.0)
+
+        # Compute thrust via P-controller targeting z = 0.0
+        if(self.data["race_started"]):
+            thrust_cmd = self.p_controller.compute(current_z=current_z, target_z=0.0)
+        else:
+            thrust_cmd = 0.0
+        
+        
+        now_ms = int(time.time() * 1000)
+        
+        # Send dynamic thrust target
+        self.sim_conn.mav.set_attitude_target_send(
+            now_ms - self.system_boot_ms,
+            self.sim_conn.target_system,
+            self.sim_conn.target_component,
+            RATES_ATTITUDE_MASK,
+            [1, 0, 0, 0],
+            0.0, 0.0, 0.0,
+            thrust_cmd
+        )
+
+        time.sleep(1.0 / 250)
+
     def send_sim_reset_command(self):
         self.sim_conn.mav.command_long_send(
             self.sim_conn.target_system,
