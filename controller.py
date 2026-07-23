@@ -1,160 +1,61 @@
 import time
-
+import math
 from pymavlink import mavutil
 from p_controller import ProportionalAltitudeController
 
 # --------------------------------------------------------------------------------------
-# RESET COMMAND
+# CONSTANTS & MASKS
+# --------------------------------------------------------------------------------------
 MAVLINK_CMD_SIM_RESET = 31000
 
-# --------------------------------------------------------------------------------------
-# MOTOR CONTROLS
-# --------------------------------------------------------------------------------------
-
-MOTOR_FRONT_LEFT = 1
-MOTOR_FRONT_RIGHT = 1
-MOTOR_BACK_LEFT = 1
-MOTOR_BACK_RIGHT = 1
-
-def update_motor_control(mavlink_conn, system_boot_ms):
-    motor_rpms = [MOTOR_FRONT_LEFT, MOTOR_FRONT_RIGHT, MOTOR_BACK_LEFT, MOTOR_BACK_RIGHT, 0, 0, 0, 0]
-    mavlink_conn.mav.set_actuator_control_target_send(
-        int(time.time() * 1e6),
-        mavlink_conn.target_system,
-        mavlink_conn.target_component,
-        0,
-        motor_rpms
-    )
-
-# --------------------------------------------------------------------------------------
-# ATTITUDE CONTROLS
-# --------------------------------------------------------------------------------------
-PITCH_RATE = -0.3   # rad/s (negative = pitch forward)
-ROLL_RATE  = 0.0
-YAW_RATE   = 0.0
-THRUST     = 0.6    # 0.0 - 1.0
-
-RATES_ATTITUDE_MASK = (
-    mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE
-)
-
-def update_attitude_flight_control(mavlink_conn, system_boot_ms):
-    now_ms = int(time.time() * 1000)
-
-    """
-    Sets a desired vehicle attitude. Used by an external controller to
-    command the vehicle (manual controller or other system).
-    
-    time_boot_ms              : Timestamp (time since system boot). [ms] (type:uint32_t)
-    target_system             : System ID (type:uint8_t)
-    target_component          : Component ID (type:uint8_t)
-    type_mask                 : Bitmap to indicate which dimensions should be ignored by the vehicle. (type:uint8_t, values:ATTITUDE_TARGET_TYPEMASK)
-    q                         : Attitude quaternion (w, x, y, z order, zero-rotation is 1, 0, 0, 0) (type:float)
-    body_roll_rate            : Body roll rate [rad/s] (type:float)
-    body_pitch_rate           : Body pitch rate [rad/s] (type:float)
-    body_yaw_rate             : Body yaw rate [rad/s] (type:float)
-    thrust                    : Collective thrust, normalized to 0 .. 1 (-1 .. 1 for vehicles capable of reverse trust) (type:float)
-    """
-    mavlink_conn.mav.set_attitude_target_send(
-        now_ms - system_boot_ms,
-        mavlink_conn.target_system,
-        mavlink_conn.target_component,
-        RATES_ATTITUDE_MASK,
-        [1, 0, 0, 0],  # dummy quaternion (ignored)
-        ROLL_RATE,
-        PITCH_RATE,
-        YAW_RATE,
-        THRUST
-    )
-
-# --------------------------------------------------------------------------------------
-# POSITION CONTROLS
-# --------------------------------------------------------------------------------------
-VELOCITY_POSITION_MASK = (
-        mavutil.mavlink.POSITION_TARGET_TYPEMASK_X_IGNORE |
-        mavutil.mavlink.POSITION_TARGET_TYPEMASK_Y_IGNORE |
-        mavutil.mavlink.POSITION_TARGET_TYPEMASK_Z_IGNORE |
-
-        mavutil.mavlink.POSITION_TARGET_TYPEMASK_AX_IGNORE |
-        mavutil.mavlink.POSITION_TARGET_TYPEMASK_AY_IGNORE |
-        mavutil.mavlink.POSITION_TARGET_TYPEMASK_AZ_IGNORE |
-
-        mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_IGNORE |
-        mavutil.mavlink.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE
-)
-
-def update_position_flight_control(mavlink_conn, system_boot_ms):
-    now_ms = int(time.time() * 1000)
-
-    """
-    Sets a desired vehicle position in a local north-east-down coordinate
-    frame. Used by an external controller to command the vehicle
-    (manual controller or other system).
-
-    time_boot_ms              : Timestamp (time since system boot). [ms] (type:uint32_t)
-    target_system             : System ID (type:uint8_t)
-    target_component          : Component ID (type:uint8_t)
-    coordinate_frame          : Valid options are: MAV_FRAME_LOCAL_NED = 1, MAV_FRAME_LOCAL_OFFSET_NED = 7, MAV_FRAME_BODY_NED = 8, MAV_FRAME_BODY_OFFSET_NED = 9 (type:uint8_t, values:MAV_FRAME)
-    type_mask                 : Bitmap to indicate which dimensions should be ignored by the vehicle. (type:uint16_t, values:POSITION_TARGET_TYPEMASK)
-    x                         : X Position in NED frame [m] (type:float)
-    y                         : Y Position in NED frame [m] (type:float)
-    z                         : Z Position in NED frame (note, altitude is negative in NED) [m] (type:float)
-    vx                        : X velocity in NED frame [m/s] (type:float)
-    vy                        : Y velocity in NED frame [m/s] (type:float)
-    vz                        : Z velocity in NED frame [m/s] (type:float)
-    afx                       : X acceleration or force (if bit 10 of type_mask is set) in NED frame in meter / s^2 or N [m/s/s] (type:float)
-    afy                       : Y acceleration or force (if bit 10 of type_mask is set) in NED frame in meter / s^2 or N [m/s/s] (type:float)
-    afz                       : Z acceleration or force (if bit 10 of type_mask is set) in NED frame in meter / s^2 or N [m/s/s] (type:float)
-    yaw                       : yaw setpoint [rad] (type:float)
-    yaw_rate                  : yaw rate setpoint [rad/s] (type:float)
-    """
-    mavlink_conn.mav.set_position_target_local_ned_send(
-        now_ms - system_boot_ms,
-        mavlink_conn.target_system,
-        mavlink_conn.target_component,
-        mavutil.mavlink.MAV_FRAME_LOCAL_NED,
-        VELOCITY_POSITION_MASK,
-        0.0, 0, 0.0,    # ignored position NED
-        2.0, 0.0, 0.0,  # Vel - 2 m/s forward
-        0.0, 0, 0.0,    # ignored acceleration
-        0,              # ignored yaw
-        0.0             # ignored yaw rate
-    )
-
-# --------------------------------------------------------------------------------------
-# Control Loop
-# --------------------------------------------------------------------------------------
+# Type mask 0 = do not ignore orientation quaternion or body rates
+ATTITUDE_MASK_ENABLE_ALL = 0  
 
 CONTROL_HZ = 250
 
 class Controller:
-    def __init__(self, sim_conn, data, system_boot_ms):
+    def __init__(self, sim_conn, data, system_boot_ms, **kwargs):
         self.sim_conn = sim_conn
         self.data = data
         self.system_boot_ms = system_boot_ms
         self.is_armed = False
         
-        # Initialize P-controller
-        self.p_controller = ProportionalAltitudeController(data, kp=0.15, hover_thrust=0.5)
+        # Track start time for the 10-second stabilization delay
+        self.race_start_time = None
+        
+        # Target coordinates: X = Forward, Y = Left/Right, Z = Altitude
+        self.target_x = 0.0
+        self.target_y = 0.0
+        self.target_z = 2.0
+
+        # State variable for blocking flight path based on pixel density
+        self.is_path_blocked = False
+        
+        self.p_controller = ProportionalAltitudeController(
+            data=data, 
+            kp_z=0.15, 
+            hover_thrust=0.50, 
+            **kwargs
+        )
 
     def arm(self):
         now_ms = int(time.time() * 1000)
 
-        # 1. Send a TINY idle thrust (5%) to engage motor physics without lifting off
+        # 1. Idle thrust to engage vehicle motor physics
         IDLE_THRUST = 0.05 
         
         self.sim_conn.mav.set_attitude_target_send(
             now_ms - self.system_boot_ms,
             self.sim_conn.target_system,
             self.sim_conn.target_component,
-            RATES_ATTITUDE_MASK,
+            ATTITUDE_MASK_ENABLE_ALL,
             [1, 0, 0, 0],
             0.0, 0.0, 0.0,
             IDLE_THRUST
         )
-        time.sleep(0.05) # Brief delay to let the sim register power
+        time.sleep(0.05)
 
-        # 2. Dispatch the ARM command
+        # 2. Send MAVLink ARM command
         self.sim_conn.mav.command_long_send(
             self.sim_conn.target_system,
             self.sim_conn.target_component,
@@ -164,44 +65,134 @@ class Controller:
             0, 0, 0, 0, 0, 0
         )
         
-        # Brief pause to let arming complete cleanly
         time.sleep(0.1)
         self.is_armed = True
+
+    def euler_to_quaternion(self, roll, pitch, yaw):
+        cy = math.cos(yaw * 0.5)
+        sy = math.sin(yaw * 0.5)
+        cp = math.cos(pitch * 0.5)
+        sp = math.sin(pitch * 0.5)
+        cr = math.cos(roll * 0.5)
+        sr = math.sin(roll * 0.5)
+
+        q0 = cr * cp * cy + sr * sp * sy
+        q1 = sr * cp * cy - cr * sp * sy
+        q2 = cr * sp * cy + sr * cp * sy
+        q3 = cr * cp * sy - sr * sp * cy
+        return [q0, q1, q2, q3]
 
     def update(self):
         if not self.is_armed:
             return
 
-        # Fetch current Z position from shared_data
-        current_z = self.data.get("altitude", 0.0)
+        curr_x = self.data.get("pos_x", 0.0)
+        curr_y = self.data.get("pos_y", 0.0)
+        curr_z = self.data.get("altitude", 0.0)
 
-        # Compute thrust via P-controller targeting z = 0.0
-        if(self.data["race_started"]):
-            thrust_cmd = self.p_controller.compute(current_z=current_z, target_z=0.0)
+        race_started = self.data.get("race_started", False)
+
+        if race_started:
+            now = time.time()
+            if self.race_start_time is None:
+                self.race_start_time = now
+
+            elapsed_race_time = now - self.race_start_time
+
+            # -------------------------------------------------------------
+            # AUTONOMOUS NAVIGATION (Starts after 10-second delay)
+            # -------------------------------------------------------------
+            Z_STEP = 0.02
+            if elapsed_race_time > 10.0:
+                # Read pixel count from shared telemetry/vision dictionary
+                orange_pixels = self.data.get("orange_pixel_count", 0)
+
+                # --- HYSTERESIS BLOCKING LOGIC ---
+                if orange_pixels >= 6000:
+                    self.is_path_blocked = True
+                elif orange_pixels < 6000:
+                    self.is_path_blocked = False
+
+                self.p_controller.target_vx = -2.0
+                
+                if self.is_path_blocked:
+                    # Halt horizontal/forward movement while holding position & altitude
+                    Z_STEP = 0.0002
+                else:
+                    Z_STEP = 0.02
+
+            # 1. Forward Motion: Set velocity target directly (m/s)
+
+            # 2. Vision Guidance (Y and Z Alignment)
+            med_x = self.data.get("orange_med_x")
+            med_y = self.data.get("orange_med_y")
+
+            if med_x is not None and med_y is not None:
+                IMG_CENTER_X = 320.0    
+                IMG_CENTER_Y = 290.0
+                DEADZONE_PX = 20.0     # Deadzone buffer
+
+                # Horizontal Alignment (adjusts target_vy velocity setpoint)
+                if med_x > (IMG_CENTER_X + 2*DEADZONE_PX):
+                    self.p_controller.target_vy = -0.6   # Drift right
+                elif med_x < (IMG_CENTER_X - 2*DEADZONE_PX):
+                    self.p_controller.target_vy = 0.6    # Drift left
+                elif med_x > (IMG_CENTER_X + DEADZONE_PX):
+                    self.p_controller.target_vy = -0.3   # Drift right
+                elif med_x < (IMG_CENTER_X - DEADZONE_PX):
+                    self.p_controller.target_vy = 0.3    # Drift left
+                else:
+                    self.p_controller.target_vy = 0.0    # Centered horizontally
+
+                # Vertical Alignment (adjusts target_z position setpoint)
+                if med_y > (IMG_CENTER_Y + DEADZONE_PX):
+                    self.target_z -= Z_STEP  # Gate is low -> lower altitude
+                elif med_y < (IMG_CENTER_Y - DEADZONE_PX):
+                    self.target_z += Z_STEP  # Gate is high -> raise altitude
+            else:
+                # Hold position/hover during stabilization period
+                self.p_controller.target_vx = 0.0
+                self.p_controller.target_vy = 0.0
+
+            # Pass target position (Z is used for position PID, X and Y use velocity PIDs)
+            target_pos = (0.0, 0.0, self.target_z)
+            current_pos = (curr_x, curr_y, curr_z)
+
+            outputs = self.p_controller.compute(current_pos, target_pos)
+            
+            thrust_cmd = outputs["thrust"]
+            pitch_cmd = outputs["pitch"]
+            roll_cmd = outputs["roll"]
+            yaw_cmd = outputs["yaw"]
+            yaw_rate_cmd = outputs["yaw_rate"]
+
+            q = self.euler_to_quaternion(roll_cmd, pitch_cmd, yaw_cmd)
         else:
-            thrust_cmd = 0.0
-        
-        
+            thrust_cmd = 0.05
+            yaw_rate_cmd = 0.0
+            q = [1, 0, 0, 0]
+
+        # Dispatch attitude command over MAVLink
         now_ms = int(time.time() * 1000)
-        
-        # Send dynamic thrust target
         self.sim_conn.mav.set_attitude_target_send(
             now_ms - self.system_boot_ms,
             self.sim_conn.target_system,
             self.sim_conn.target_component,
-            RATES_ATTITUDE_MASK,
-            [1, 0, 0, 0],
-            0.0, 0.0, 0.0,
+            ATTITUDE_MASK_ENABLE_ALL,
+            q,
+            0.0,
+            0.0,
+            yaw_rate_cmd,
             thrust_cmd
         )
 
-        time.sleep(1.0 / 250)
+        time.sleep(1.0 / CONTROL_HZ)
 
     def send_sim_reset_command(self):
         self.sim_conn.mav.command_long_send(
             self.sim_conn.target_system,
             self.sim_conn.target_component,
             MAVLINK_CMD_SIM_RESET,
-            0,  # confirmation
+            0,
             0, 0, 0, 0, 0, 0, 0
         )

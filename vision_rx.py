@@ -83,10 +83,57 @@ class VisionRX:
                 del frames[frame_id]
 
     def process_frame(self, frame_id, img):
-        #
-        #
-        # Success!
-        # image is your FPV camera frame in JPEG format
-        #
-        #
-        pass
+        # 1. Convert frame to HSV color space
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+
+        # 2. Define orange HSV range & create binary mask (white = orange, black = other)
+        # Expanded & more forgiving HSV range for orange gates
+        lower_orange = np.array([0, 80, 80])
+        upper_orange = np.array([25, 255, 255])
+        mask = cv2.inRange(hsv, lower_orange, upper_orange)
+
+        # Fill small holes and connect fragmented orange parts
+        kernel = np.ones((5, 5), np.uint8)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+        # 3. Convert 1-channel mask (grayscale) to 3-channel (BGR) so we can draw colored dots
+        display_mask = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
+
+        # 4. Locate orange pixel coordinates
+        orange_y, orange_x = np.where(mask > 0)
+        pixel_count = len(orange_x)
+
+        tld = self.data.get("tld")
+
+        if pixel_count > 0:
+            # Calculate median target point
+            med_x = int(np.median(orange_x))
+            med_y = int(np.median(orange_y))
+
+            self.data["orange_med_x"] = med_x
+            self.data["orange_med_y"] = med_y
+            self.data["orange_pixel_count"] = pixel_count
+
+            # --- DRAW TARGET MARKER ON THE MASK WINDOW ---
+            # Big solid dot at the median point (BGR: Red)
+            cv2.circle(display_mask, (med_x, med_y), radius=8, color=(0, 0, 255), thickness=-1)
+            
+            # Subtle crosshair lines around the point for extra precision
+            cv2.line(display_mask, (med_x - 15, med_y), (med_x + 15, med_y), (0, 0, 255), 2)
+            cv2.line(display_mask, (med_x, med_y - 15), (med_x, med_y + 15), (0, 0, 255), 2)
+
+            if tld:
+                tld.update("org_avg", f"({med_x}, {med_y})", "Orange Target (X,Y):")
+                tld.update("org_cnt", f"{pixel_count} px", "Orange Pixel Count:")
+        else:
+            self.data["orange_med_x"] = None
+            self.data["orange_med_y"] = None
+            self.data["orange_pixel_count"] = 0
+
+            if tld:
+                tld.update("org_avg", "N/A", "Orange Target (X,Y):")
+                tld.update("org_cnt", "0 px", "Orange Pixel Count:")
+
+        # 5. Display the window
+        cv2.imshow("Orange Gate Tracking (HSV Mask)", display_mask)
+        cv2.waitKey(1)  # Keeps the window responsive and renders the image

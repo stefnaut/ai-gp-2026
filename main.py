@@ -39,11 +39,20 @@ while is_running:
     controller.update()
     # Get the latest altitude reading from shared_data
     altitude = shared_data.get("altitude", 0.0)
+    vel_x = shared_data.get("vel_x", -1.0)  # Forward / Backward velocity (m/s)
+    vel_y = shared_data.get("vel_y", -1.0)  # Right / Left velocity (m/s)
+
+    pos_x = shared_data.get("pos_x", -1.0) 
+    pos_y = shared_data.get("pos_y", -1.0) 
 
     # Print current altitude to the terminal (\r updates the line in-place)
-    tld.update("altitude",altitude,"Current Altitude:")
+    tld.update("altitude",f"{altitude:.2f}","Current Altitude:")
+    tld.update("x",f"{pos_x:.2f}","Current X Position:")
+    tld.update("y",f"{pos_y:.2f}","Current Y Position:")
     tld.update("#fr",frame,"Frame Number:")
-    time.sleep(0.05)  # Throttle terminal output rate (~20 Hz)
+    tld.update("vel_x", f"{vel_x:.2f} m/s", "Vel X (Forward):")
+    tld.update("vel_y", f"{vel_y:.2f} m/s", "Vel Y (Right)  :")
+    time.sleep(0.01)  # Throttle terminal output rate (~20 Hz)
     frame+=1
 # exit
 ts_loop.get_thread_for_join().join(timeout=1.0)
